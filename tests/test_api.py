@@ -1,0 +1,83 @@
+"""End to end: store the fixture catalog, run a screening job, query it over HTTP."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from orbitml.db import session_factory
+from orbitml.pipeline import create_run, execute_run, store_catalog
+from orbitml.screening import ScreeningConfig
+
+
+@pytest.fixture(scope="module")
+def client(tmp_path_factory, catalog, start, sample):
+    data_dir = tmp_path_factory.mktemp("data")
+    mp = pytest.MonkeyPatch()
+    mp.setenv("ORBITML_DATA_DIR", str(data_dir))
+    from orbitml.config import get_settings
+
+    settings = get_settings()
+    factory = session_factory(settings.resolved_database_url)
+    with factory() as session:
+        snap = store_catalog(session, catalog, "fixture")
+        run_id = create_run(session, ScreeningConfig(horizon_hours=sample["horizon_hours"]),
+                            window_start=start)
+    execute_run(run_id, factory, settings, catalog=catalog, snapshot_id=snap)
+
+    from orbitml.api.app import app
+
+    with TestClient(app) as c:
+        yield c
+    mp.undo()
+
+
+def test_health_and_stats(client):
+    h = client.get("/api/health").json()
+    assert h["status"] == "ok" and h["objects"] == 43 and h["latest_run_id"] == 1
+    s = client.get("/api/stats").json()
+    assert s["latest_run"]["status"] == "succeeded"
+    assert s["latest_run"]["n_encounters"] >= 10
+    assert sum(s["objects_by_type"].values()) == 43
+
+
+def test_conjunction_list_sorted_by_pc(client):
+    body = client.get("/api/conjunctions", params={"limit": 100}).json()
+    pcs = [c["pc"] for c in body["items"]]
+    assert body["total"] == len(pcs) > 0
+    assert pcs == sorted(pcs, reverse=True)
+    for c in body["items"]:
+        assert c["miss_km"] <= 5.0
+        assert c["risk_tier"] in {"red", "amber", "green"}
+
+
+def test_conjunction_filters(client):
+    top = client.get("/api/conjunctions", params={"limit": 1}).json()["items"][0]
+    by_obj = client.get("/api/conjunctions", params={"norad_id": top["primary_norad"]}).json()
+    assert all(top["primary_norad"] in (c["primary_norad"], c["secondary_norad"])
+               for c in by_obj["items"])
+    by_tca = client.get("/api/conjunctions", params={"sort": "tca"}).json()["items"]
+    assert [c["tca"] for c in by_tca] == sorted(c["tca"] for c in by_tca)
+    assert client.get("/api/conjunctions", params={"sort": "drop table"}).status_code == 422
+
+
+def test_conjunction_detail_has_trajectories(client):
+    cid = client.get("/api/conjunctions", params={"limit": 1}).json()["items"][0]["id"]
+    d = client.get(f"/api/conjunctions/{cid}").json()
+    assert d["primary"]["norad_id"] == d["primary_norad"]
+    assert len(d["history"]) == 1
+    traj = d["trajectories"]
+    assert len(traj["primary"]) == len(traj["secondary"]) == len(traj["offsets_s"]) == 121
+    assert client.get("/api/conjunctions/999999").status_code == 404
+
+
+def test_objects_track_and_positions(client):
+    assert client.get("/api/objects", params={"q": "ISS"}).json()
+    obj = client.get("/api/objects/25544").json()
+    assert obj["regime"] == "LEO"
+    track = client.get("/api/objects/25544/track", params={"minutes": 92, "points": 50}).json()
+    assert len(track["geodetic"]) == 50
+    pos = client.get("/api/positions").json()
+    assert len(pos["xyz_km"]) == 3 * len(pos["norad_ids"]) == 3 * 43
+
+
+def test_run_validation(client):
+    assert client.post("/api/runs", json={"horizon_hours": 500}).status_code == 422

@@ -1,0 +1,49 @@
+[project]
+name = "orbitml"
+version = "0.2.0"
+description = "Satellite conjunction screening, collision probability and ML risk forecasting"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=2.1",
+    "scipy>=1.14",
+    "pandas>=2.2",
+    "sgp4>=2.24",
+    "requests>=2.32",
+    "sqlalchemy>=2.0",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "pydantic>=2.9",
+    "scikit-learn>=1.5",
+    "joblib>=1.4",
+    "pyarrow>=18",
+]
+
+[project.optional-dependencies]
+deep = ["torch>=2.5"]
+
+[project.scripts]
+orbitml = "orbitml.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["orbitml"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "NPY"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
