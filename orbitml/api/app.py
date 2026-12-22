@@ -20,21 +20,28 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from orbitml.api.schemas import (
+    AnalysisDetail,
+    AnalysisOut,
+    BreakupCreate,
     ConjunctionDetail,
     ConjunctionList,
     ConjunctionOut,
+    ConstellationCreate,
     ForecastRequest,
     ForecastResponse,
+    ManeuverCreate,
     ObjectOut,
     PositionsOut,
     RunCreate,
     RunOut,
     StatsOut,
+    SweepCreate,
     TrackOut,
 )
 from orbitml.catalog.catalog import Catalog
 from orbitml.config import Settings, get_settings
 from orbitml.db import (
+    Analysis,
     CatalogSnapshot,
     Conjunction,
     ConjunctionEvent,
@@ -322,6 +329,116 @@ def forecast(body: ForecastRequest, request: Request):
     if not service.ready:
         raise HTTPException(503, "No trained model available")
     return service.forecast_cdms([c.model_dump() for c in body.cdms])
+
+
+# ----------------------------------------------------------------------------- analyses
+
+MAX_PENDING_ANALYSES = 3
+
+
+def _queue(request: Request, session: Session, kind: str, params: dict, title: str) -> Analysis:
+    from orbitml.analysis.service import create_analysis, execute_analysis
+
+    pending = session.scalar(select(func.count()).select_from(Analysis)
+                             .where(Analysis.status.in_(["queued", "running"])))
+    if pending >= MAX_PENDING_ANALYSES:
+        raise HTTPException(409, "Too many analyses in progress; try again when one finishes")
+    analysis_id = create_analysis(session, kind, params, title)
+    state = request.app.state
+    state.executor.submit(execute_analysis, analysis_id, state.sessions, state.settings)
+    return session.get(Analysis, analysis_id)
+
+
+def _conjunction_or_404(session: Session, conjunction_id: int) -> Conjunction:
+    conj = session.get(Conjunction, conjunction_id)
+    if conj is None:
+        raise HTTPException(404, "Conjunction not found")
+    return conj
+
+
+@app.get("/api/risk-summary")
+def risk_summary(session: DB, run_id: int | None = None):
+    """Today's catalog-vs-catalog risk per day: the baseline every scenario is compared with."""
+    from orbitml.analysis.common import baseline_from_run
+
+    return baseline_from_run(session, _run_or_latest(session, run_id))
+
+
+@app.get("/api/analyses", response_model=list[AnalysisOut])
+def list_analyses(session: DB, kind: str | None = None, limit: int = Query(30, ge=1, le=100)):
+    stmt = select(Analysis).order_by(Analysis.id.desc()).limit(limit)
+    if kind:
+        stmt = stmt.where(Analysis.kind == kind)
+    return session.scalars(stmt).all()
+
+
+@app.get("/api/analyses/latest/{kind}", response_model=AnalysisDetail)
+def latest_analysis(kind: str, session: DB, conjunction_id: int | None = None):
+    """Most recent successful analysis of a kind (optionally for one conjunction)."""
+    rows = session.scalars(select(Analysis).where(Analysis.kind == kind,
+                                                  Analysis.status == "succeeded")
+                           .order_by(Analysis.id.desc()).limit(50)).all()
+    if conjunction_id is not None:
+        rows = [r for r in rows if r.params.get("conjunction_id") == conjunction_id]
+    if not rows:
+        raise HTTPException(404, f"No completed {kind} analysis")
+    return rows[0]
+
+
+@app.get("/api/analyses/{analysis_id}", response_model=AnalysisDetail)
+def get_analysis(analysis_id: int, session: DB):
+    row = session.get(Analysis, analysis_id)
+    if row is None:
+        raise HTTPException(404, "Analysis not found")
+    return row
+
+
+@app.post("/api/analyses/constellation", response_model=AnalysisOut, status_code=202)
+def start_constellation(body: ConstellationCreate, request: Request, session: DB):
+    shells = []
+    for s in body.shells:
+        d = s.model_dump()
+        d["planes"] = d["planes"] or max(1, round((s.n_sats / 2) ** 0.5))
+        shells.append(d)
+    total = sum(s["n_sats"] for s in shells)
+    title = " + ".join(f"{s['n_sats']:,} @ {s['altitude_km']:g} km" for s in shells)
+    if total > 60_000:
+        raise HTTPException(422, "At most 60,000 new satellites per scenario")
+    return _queue(request, session, "constellation",
+                  {"shells": shells, "horizon_hours": body.horizon_hours}, title)
+
+
+@app.post("/api/analyses/sweep", response_model=AnalysisOut, status_code=202)
+def start_sweep(body: SweepCreate, request: Request, session: DB):
+    if max(body.n_values) > 60_000 or min(body.n_values) < 10:
+        raise HTTPException(422, "Sizes must be between 10 and 60,000")
+    title = f"Size sweep at {body.altitude_km:g} km"
+    return _queue(request, session, "sweep", body.model_dump(), title)
+
+
+@app.post("/api/analyses/breakup", response_model=AnalysisOut, status_code=202)
+def start_breakup(body: BreakupCreate, request: Request, session: DB):
+    params = body.model_dump(mode="json")
+    if body.conjunction_id is not None:
+        conj = _conjunction_or_404(session, body.conjunction_id)
+        title = f"Breakup: {conj.primary_name} x {conj.secondary_name}"
+    elif body.norad_a and body.norad_b and body.when:
+        title = f"Breakup: {body.norad_a} x {body.norad_b}"
+    else:
+        raise HTTPException(422, "Give conjunction_id, or norad_a, norad_b and when")
+    return _queue(request, session, "breakup", params, title)
+
+
+@app.post("/api/analyses/maneuver", response_model=AnalysisOut, status_code=202)
+def start_maneuver(body: ManeuverCreate, request: Request, session: DB):
+    conj = _conjunction_or_404(session, body.conjunction_id)
+    return _queue(request, session, "maneuver", body.model_dump(),
+                  f"Avoidance: {conj.primary_name} vs {conj.secondary_name}")
+
+
+@app.post("/api/analyses/density", response_model=AnalysisOut, status_code=202)
+def start_density(request: Request, session: DB):
+    return _queue(request, session, "density", {}, "Catalog spatial density")
 
 
 # ----------------------------------------------------------------------------- web UI

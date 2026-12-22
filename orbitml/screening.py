@@ -93,15 +93,37 @@ def curvature_margin_km(search_radius_km: float, step_s: float) -> float:
     return 0.5 * a_rel * step_s**2
 
 
-def _coarse_candidates(r, v, ok, offsets, cfg, radius, margin, stats):
+def _pairs_within(pos: np.ndarray, radius: float, focus: np.ndarray | None,
+                  others: np.ndarray | None = None):
+    """Index pairs (i < j) closer than ``radius``.
+
+    With ``focus``, only pairs touching the focus set; with ``others`` as well, only pairs
+    between focus and others (a fresh fragment cloud is not screened against itself).
+    """
+    if focus is None:
+        pairs = cKDTree(pos).query_pairs(radius, output_type="ndarray")
+        return pairs[:, 0], pairs[:, 1]
+    target = np.arange(len(pos)) if others is None else others
+    hits = cKDTree(pos[focus]).sparse_distance_matrix(cKDTree(pos[target]), radius,
+                                                      output_type="ndarray")
+    a, b = focus[hits["i"]], target[hits["j"]].astype(np.int64)
+    i, j = np.minimum(a, b), np.maximum(a, b)
+    keep = i != j
+    i, j = i[keep], j[keep]
+    if len(i):  # a focus-focus pair is reported from both ends
+        key = np.unique(i * len(pos) + j)
+        i, j = key // len(pos), key % len(pos)
+    return i, j
+
+
+def _coarse_candidates(r, v, ok, offsets, cfg, radius, margin, stats, focus=None, others=None):
     """Yield (i, j, t_seed_s) arrays for one chunk of grid steps."""
     seeds_i, seeds_j, seeds_t = [], [], []
     for k in range(r.shape[1]):
         pos = r[:, k]
-        pairs = cKDTree(pos).query_pairs(radius, output_type="ndarray")
-        if pairs.size == 0:
+        i, j = _pairs_within(pos, radius, focus, others)
+        if len(i) == 0:
             continue
-        i, j = pairs[:, 0], pairs[:, 1]
         valid = ok[i, k] & ok[j, k]
         i, j = i[valid], j[valid]
         stats.coarse_pairs += len(i)
@@ -176,7 +198,16 @@ def refine_tca(sat_i, sat_j, start: datetime, t0_s: float, window_s: float,
 
 
 def screen(catalog: Catalog, start: datetime, cfg: ScreeningConfig = ScreeningConfig(),
-           progress: Callable[[float], None] | None = None) -> ScreeningResult:
+           progress: Callable[[float], None] | None = None,
+           focus: np.ndarray | None = None, cross_only: bool = False) -> ScreeningResult:
+    """Screen the catalog. ``focus`` (catalog indices) limits the search to pairs that involve
+    at least one of those objects: new satellites or fragments against everything else.
+    ``cross_only`` also drops pairs inside the focus set."""
+    others = None
+    if focus is not None:
+        focus = np.unique(np.asarray(focus, dtype=np.int64))
+        if cross_only:
+            others = np.setdiff1d(np.arange(len(catalog)), focus)
     stats = ScreeningStats(n_objects=len(catalog))
     offsets = time_grid(start, cfg.horizon_hours * 3600.0, cfg.step_s)
     stats.n_steps = len(offsets)
@@ -192,7 +223,8 @@ def screen(catalog: Catalog, start: datetime, cfg: ScreeningConfig = ScreeningCo
         tp = time.perf_counter()
         r, v, ok = propagate(catalog.satrecs, start, chunk)
         prop_s += time.perf_counter() - tp
-        si, sj, st = _coarse_candidates(r, v, ok, chunk, cfg, radius, margin, stats)
+        si, sj, st = _coarse_candidates(r, v, ok, chunk, cfg, radius, margin, stats, focus,
+                                        others)
         all_i.append(si)
         all_j.append(sj)
         all_t.append(st)

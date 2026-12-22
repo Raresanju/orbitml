@@ -29,7 +29,8 @@ export default function Overview() {
         <div>
           <h1>Conjunction screening</h1>
           <p className="lede">
-            Every tracked object against every other, refined to the time of closest approach and scored by collision probability.
+            Every tracked object against every other, refined to the time of closest approach and scored by collision probability.{' '}
+            <Link to="/findings">What it finds: seven questions about collision risk →</Link>
           </p>
         </div>
         <RunControl

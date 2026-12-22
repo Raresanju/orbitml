@@ -2,10 +2,13 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router';
 import About from './pages/About';
+import Breakup from './pages/Breakup';
 import ConjunctionDetail from './pages/ConjunctionDetail';
 import Conjunctions from './pages/Conjunctions';
+import Findings from './pages/Findings';
 import Model from './pages/Model';
 import Overview from './pages/Overview';
+import Scenarios from './pages/Scenarios';
 import './styles.css';
 
 function Clock() {
@@ -28,7 +31,10 @@ function App() {
           </NavLink>
           <nav className="nav" aria-label="Main">
             <NavLink to="/" end>Overview</NavLink>
+            <NavLink to="/findings">Findings</NavLink>
             <NavLink to="/conjunctions">Conjunctions</NavLink>
+            <NavLink to="/scenarios">Scenarios</NavLink>
+            <NavLink to="/breakup">Breakup</NavLink>
             <NavLink to="/model">Model</NavLink>
             <NavLink to="/about">How it works</NavLink>
           </nav>
@@ -41,6 +47,9 @@ function App() {
             <Route path="/" element={<Overview />} />
             <Route path="/conjunctions" element={<Conjunctions />} />
             <Route path="/conjunctions/:id" element={<ConjunctionDetail />} />
+            <Route path="/findings" element={<Findings />} />
+            <Route path="/scenarios" element={<Scenarios />} />
+            <Route path="/breakup" element={<Breakup />} />
             <Route path="/model" element={<Model />} />
             <Route path="/about" element={<About />} />
             <Route path="*" element={<div className="page empty">Page not found.</div>} />

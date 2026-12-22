@@ -11,6 +11,8 @@ conjunction_events  a physical close approach, tracked across runs (same pair, T
                     a tolerance) so its risk can be followed as new data arrives
 conjunctions        one assessment of an event by one run, the equivalent of a conjunction
                     data message (CDM)
+analyses            what-if studies (constellation scenarios, size sweeps, breakups,
+                    avoidance manoeuvres, density): parameters in, JSON result out
 """
 
 from __future__ import annotations
@@ -179,6 +181,23 @@ class Conjunction(Base):
     risk_tier: Mapped[str] = mapped_column(String(8), index=True)
     primary_state: Mapped[list] = mapped_column(JSON)
     secondary_state: Mapped[list] = mapped_column(JSON)
+
+
+class Analysis(Base):
+    __tablename__ = "analyses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(24), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    progress: Mapped[float] = mapped_column(Float, default=0.0)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("screening_runs.id", ondelete="SET NULL"))
+    params: Mapped[dict] = mapped_column(JSON)
+    summary: Mapped[dict | None] = mapped_column(JSON)   # headline numbers for list views
+    result: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 def _sqlite_pragmas(dbapi_conn, _):

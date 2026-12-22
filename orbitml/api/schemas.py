@@ -148,3 +148,65 @@ class ForecastRequest(BaseModel):
 
 class ForecastResponse(Forecast):
     pass
+
+
+# ----------------------------------------------------------------------------- analyses
+
+class AnalysisOut(ORM):
+    id: int
+    kind: str
+    title: str
+    created_at: datetime
+    finished_at: datetime | None
+    status: str
+    progress: float
+    run_id: int | None
+    params: dict
+    summary: dict | None
+    error: str | None
+
+
+class AnalysisDetail(AnalysisOut):
+    result: dict | None
+
+
+class ShellIn(BaseModel):
+    n_sats: int = Field(20_000, ge=10, le=60_000)
+    altitude_km: float = Field(550.0, ge=250, le=2000)
+    inclination_deg: float = Field(53.0, ge=0, le=180)
+    planes: int | None = Field(None, ge=1, le=2000, description="default sqrt(N / 2)")
+    phasing: int = Field(1, ge=0, le=1000)
+    altitude_spread_km: float = Field(0.0, ge=0, le=200)
+    hbr_m: float = Field(5.0, gt=0, le=50)
+    name: str = Field("shell", max_length=24, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class ConstellationCreate(BaseModel):
+    shells: list[ShellIn] = Field(..., min_length=1, max_length=4)
+    horizon_hours: float = Field(24.0, gt=0, le=48)
+
+
+class SweepCreate(BaseModel):
+    n_values: list[int] = Field([1250, 2500, 5000, 10000, 20000], min_length=2, max_length=8)
+    altitude_km: float = Field(550.0, ge=250, le=2000)
+    inclination_deg: float = Field(53.0, ge=0, le=180)
+    horizon_hours: float = Field(12.0, gt=0, le=24)
+
+
+class BreakupCreate(BaseModel):
+    conjunction_id: int | None = None
+    norad_a: int | None = None
+    norad_b: int | None = None
+    when: datetime | None = None
+    mass_a_kg: float | None = Field(None, gt=0, le=500_000)
+    mass_b_kg: float | None = Field(None, gt=0, le=500_000)
+    lc_min_m: float = Field(0.10, ge=0.05, le=1.0)
+    horizon_hours: float = Field(24.0, gt=0, le=48)
+
+
+class ManeuverCreate(BaseModel):
+    conjunction_id: int
+    target_pc: float = Field(1e-6, ge=1e-9, le=1e-3)
+    max_lead_hours: float = Field(48.0, gt=0, le=72)
+    satellite_mass_kg: float = Field(500.0, gt=0, le=500_000)
+    isp_s: float = Field(1500.0, ge=50, le=10_000)

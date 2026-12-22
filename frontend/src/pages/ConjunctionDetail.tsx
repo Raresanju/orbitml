@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router';
 import { api, type SpaceObject } from '../api';
 import { PcHistory } from '../components/Charts';
 import EncounterPlane from '../components/EncounterPlane';
+import ManeuverPanel from '../components/ManeuverPanel';
 import { fmtMeters, fmtNum, fmtPc, fmtRelative, fmtUtc, TYPE_LABEL, useAsync } from '../lib';
 
 const OrbitGeometry = lazy(() => import('../components/OrbitGeometry'));
@@ -26,7 +27,10 @@ export default function ConjunctionDetail() {
             TCA {fmtUtc(c.tca)} ({fmtRelative(c.tca)}) · event #{c.event_id} · assessed {c.event_n_assessments}×
           </p>
         </div>
-        <span className={`tier tier-${c.risk_tier}`} style={{ fontSize: 13 }}>{c.risk_tier}</span>
+        <div className="row">
+          <Link to={`/breakup?conjunction=${c.id}`} className="btn">What if it collides?</Link>
+          <span className={`tier tier-${c.risk_tier}`} style={{ fontSize: 13 }}>{c.risk_tier}</span>
+        </div>
       </div>
 
       <div className="kpis" style={{ marginTop: 20 }}>
@@ -130,6 +134,8 @@ export default function ConjunctionDetail() {
           </div>
         </div>
       </div>
+
+      <ManeuverPanel conjunctionId={c.id} pc={c.pc} />
     </div>
   );
 }

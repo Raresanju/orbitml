@@ -184,6 +184,165 @@ export interface ConjunctionQuery {
   upcoming_only?: boolean;
 }
 
+// ----------------------------------------------------------------------------- analyses
+
+export type AnalysisKind = 'constellation' | 'sweep' | 'breakup' | 'maneuver' | 'density';
+
+export interface Analysis<R = unknown> {
+  id: number;
+  kind: AnalysisKind;
+  title: string;
+  created_at: string;
+  finished_at: string | null;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  progress: number;
+  run_id: number | null;
+  params: Record<string, unknown>;
+  summary: Record<string, unknown> | null;
+  error: string | null;
+  result?: R | null;
+}
+
+export interface RiskSummary {
+  encounters_5km: number;
+  encounters_1km: number;
+  expected_collisions: number;
+  max_pc: number;
+  days: number;
+  'pc_ge_1e-06': number;
+  'pc_ge_1e-05': number;
+  'pc_ge_1e-04': number;
+  per_day: {
+    encounters_5km: number;
+    encounters_1km: number;
+    expected_collisions: number;
+    'pc_ge_1e-06': number;
+    'pc_ge_1e-05': number;
+    'pc_ge_1e-04': number;
+  };
+  n_objects?: number;
+  by_pair_type?: Record<string, { encounters: number; expected_collisions_per_day: number }>;
+  same_constellation_per_day?: number;
+}
+
+export interface Hist { edges: number[]; counts: number[] }
+
+export interface Exposed {
+  norad_id: number;
+  name: string;
+  object_type: string;
+  encounters: number;
+  expected_collisions: number;
+  max_pc: number;
+  closest_km?: number;
+}
+
+export interface Shell {
+  n_sats: number;
+  altitude_km: number;
+  inclination_deg: number;
+  planes?: number | null;
+  phasing?: number;
+  altitude_spread_km?: number;
+  hbr_m?: number;
+  name?: string;
+}
+
+export interface ConstellationResult {
+  shells: (Shell & { sats_per_plane: number; n_actual: number })[];
+  n_new: number;
+  n_catalog: number;
+  tracking_age_days: number;
+  window_start: string;
+  config: { horizon_hours: number; step_s: number };
+  new_vs_catalog: RiskSummary;
+  within_constellation: RiskSummary;
+  total_added: RiskSummary;
+  by_catalog_type: Record<string, RiskSummary>;
+  objects_exposed: number;
+  top_exposed: Exposed[];
+  altitude_hist: { new_vs_catalog: Hist; within_constellation: Hist };
+  baseline: RiskSummary | null;
+  screening: { coarse_pairs: number; seconds: number };
+}
+
+export interface SweepPoint {
+  n: number;
+  new_vs_catalog: RiskSummary['per_day'];
+  within_constellation: RiskSummary['per_day'];
+  seconds: number;
+}
+
+export interface SweepResult {
+  altitude_km: number;
+  inclination_deg: number;
+  points: SweepPoint[];
+  fits: Record<string, { exponent: number; coefficient: number } | null>;
+  baseline: RiskSummary | null;
+}
+
+export interface BreakupResult {
+  parents: { norad_id: number; name: string; object_type: string; mass_kg: number; altitude_km: number; perigee_km: number; apogee_km: number; period_min: number }[];
+  impact_speed_kms: number;
+  catastrophic: boolean;
+  specific_energy_j_g: number;
+  reference_mass_kg: number;
+  fragments_predicted: number;
+  fragments_generated: number;
+  fragments_in_orbit: number;
+  fragments_dropped: Record<string, number>;
+  distributions: { log10_lc_m: Hist; log10_am: Hist; log10_dv_ms: Hist };
+  altitude_span: Hist;
+  gabbard: { period_min: number[]; perigee_km: number[]; apogee_km: number[] };
+  screening_window_hours: number;
+  cloud_risk: RiskSummary;
+  objects_endangered: number;
+  payloads_endangered: number;
+  'payloads_pc_ge_1e-5': number;
+  top_endangered: Exposed[];
+  baseline_per_day?: RiskSummary['per_day'];
+  increase_in_expected_collisions?: number | null;
+  conjunction_id?: number | null;
+  spec: { when: string; lc_min_m: number };
+}
+
+export interface ManeuverOption { direction: string; lead_hours: number; dv_mm_s: number; propellant_g: number }
+
+export interface CloseApproach { norad_id: number; name: string; object_type: string; tca: string; miss_km: number; pc: number }
+
+export interface ManeuverResult {
+  conjunction_id: number;
+  primary_name: string;
+  secondary_name: string;
+  tca: string;
+  data_time: string;
+  request: { target_pc: number; satellite_mass_kg: number; isp_s: number };
+  before: { pc: number; miss_km: number; sigma_major_km: number };
+  period_hours: number;
+  lead_hours: number[];
+  curves_mm_s: Record<string, (number | null)[]>;
+  recommended: (ManeuverOption & { late: ManeuverOption | null }) | null;
+  verification?: {
+    burn_time: string;
+    window_hours: number;
+    objects_checked: number;
+    target_before: CloseApproach | null;
+    target_after: CloseApproach | null;
+    encounters_before: number;
+    encounters_after: number;
+    new_or_worse: CloseApproach[];
+    max_new_pc: number;
+  };
+}
+
+export interface DensityResult {
+  edges_km: number[];
+  per_km3: Record<string, number[]>;
+  objects: Record<string, number[]>;
+  peak_band_km: [number, number];
+  peak_objects: number;
+}
+
 export const api = {
   stats: () => request<Stats>('/api/stats'),
   runs: (limit = 20) => request<Run[]>(`/api/runs${qs({ limit })}`),
@@ -199,4 +358,11 @@ export const api = {
   object: (id: number) => request<SpaceObject>(`/api/objects/${id}`),
   positions: () => request<Positions>('/api/positions'),
   modelCard: () => request<ModelCard>('/api/ml/model-card'),
+  riskSummary: () => request<RiskSummary & { run_id: number }>('/api/risk-summary'),
+  analyses: (kind?: AnalysisKind) => request<Analysis[]>(`/api/analyses${qs({ kind })}`),
+  analysis: <R,>(id: number) => request<Analysis<R>>(`/api/analyses/${id}`),
+  latestAnalysis: <R,>(kind: AnalysisKind, conjunction_id?: number) =>
+    request<Analysis<R>>(`/api/analyses/latest/${kind}${qs({ conjunction_id })}`),
+  startAnalysis: (kind: AnalysisKind, body: unknown = {}) =>
+    request<Analysis>(`/api/analyses/${kind}`, { method: 'POST', body: JSON.stringify(body) }),
 };

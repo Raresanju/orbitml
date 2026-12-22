@@ -81,3 +81,40 @@ def test_objects_track_and_positions(client):
 
 def test_run_validation(client):
     assert client.post("/api/runs", json={"horizon_hours": 500}).status_code == 422
+
+
+def _wait(client, analysis_id, timeout_s=120):
+    import time
+
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        body = client.get(f"/api/analyses/{analysis_id}").json()
+        if body["status"] in ("succeeded", "failed"):
+            return body
+        time.sleep(0.2)
+    raise AssertionError("analysis did not finish")
+
+
+def test_analyses_maneuver_breakup_and_density(client):
+    top = client.get("/api/conjunctions", params={"limit": 1}).json()["items"][0]
+    m = client.post("/api/analyses/maneuver", json={"conjunction_id": top["id"],
+                                                    "target_pc": 1e-9, "max_lead_hours": 2})
+    assert m.status_code == 202
+    body = _wait(client, m.json()["id"])
+    assert body["status"] == "succeeded", body["error"]
+    assert body["result"]["lead_hours"] and "along-track +" in body["result"]["curves_mm_s"]
+
+    b = client.post("/api/analyses/breakup", json={"conjunction_id": top["id"], "horizon_hours": 1,
+                                                   "lc_min_m": 0.5})
+    body = _wait(client, b.json()["id"])
+    assert body["status"] == "succeeded", body["error"]
+    assert body["result"]["fragments_in_orbit"] > 0
+    assert body["summary"]["fragments"] == body["result"]["fragments_in_orbit"]
+
+    d = _wait(client, client.post("/api/analyses/density").json()["id"])
+    assert d["status"] == "succeeded" and d["result"]["peak_band_km"]
+    latest = client.get("/api/analyses/latest/maneuver", params={"conjunction_id": top["id"]})
+    assert latest.status_code == 200
+    assert client.get("/api/analyses", params={"kind": "breakup"}).json()[0]["kind"] == "breakup"
+    assert client.post("/api/analyses/maneuver", json={"conjunction_id": 999999}).status_code == 404
+    assert client.post("/api/analyses/breakup", json={}).status_code == 422

@@ -73,6 +73,43 @@ def _cmd_cac(args) -> None:
         print(cac.train_and_evaluate(get_settings(), deep=args.deep))
 
 
+def _cmd_analyze(args) -> None:
+    import json
+
+    from orbitml.analysis.service import create_analysis, execute_analysis
+    from orbitml.db import Analysis, session_factory
+
+    settings = get_settings()
+    factory = session_factory(settings.resolved_database_url)
+    if args.kind == "constellation":
+        params = {"horizon_hours": args.hours, "shells": [{
+            "n_sats": args.sats, "altitude_km": args.alt, "inclination_deg": args.inc,
+            "planes": args.planes or max(1, round((args.sats / 2) ** 0.5)),
+            "altitude_spread_km": args.spread, "hbr_m": args.hbr, "name": args.name}]}
+        title = f"{args.sats:,} satellites at {args.alt:g} km, {args.inc:g} deg"
+    elif args.kind == "sweep":
+        params = {"n_values": args.sizes, "altitude_km": args.alt, "inclination_deg": args.inc,
+                  "horizon_hours": args.hours}
+        title = f"Size sweep at {args.alt:g} km: {', '.join(map(str, args.sizes))}"
+    elif args.kind in ("breakup", "maneuver"):
+        if args.conjunction is None:
+            raise SystemExit("--conjunction ID is required (see /api/conjunctions)")
+        params = {"conjunction_id": args.conjunction, "horizon_hours": args.hours}
+        title = f"{args.kind.capitalize()} for conjunction {args.conjunction}"
+    else:
+        params, title = {}, "Catalog spatial density"
+    with factory() as session:
+        analysis_id = create_analysis(session, args.kind, params, title)
+    execute_analysis(analysis_id, factory, settings)
+    with factory() as session:
+        row = session.get(Analysis, analysis_id)
+        print(f"analysis {row.id} ({row.kind}): {row.status}")
+        if row.status != "succeeded":
+            print(row.error, file=sys.stderr)
+            sys.exit(1)
+        print(json.dumps(row.summary, indent=2))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="orbitml", description=__doc__)
     parser.add_argument("-v", "--verbose", action="store_true")
@@ -107,6 +144,22 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--keep-zip", action="store_true")
     p.add_argument("--deep", action="store_true", help="also train the GRU sequence model")
     p.set_defaults(func=_cmd_cac)
+
+    p = sub.add_parser("analyze", help="what-if studies: constellation, sweep, breakup, "
+                                       "maneuver, density")
+    p.add_argument("kind", choices=["constellation", "sweep", "breakup", "maneuver", "density"])
+    p.add_argument("--sats", type=int, default=20_000)
+    p.add_argument("--alt", type=float, default=550.0, help="shell altitude, km")
+    p.add_argument("--inc", type=float, default=53.0, help="inclination, deg")
+    p.add_argument("--planes", type=int, default=0, help="orbital planes (default sqrt(N/2))")
+    p.add_argument("--spread", type=float, default=0.0, help="altitude spread across planes, km")
+    p.add_argument("--hbr", type=float, default=5.0, help="hard-body radius of new satellites, m")
+    p.add_argument("--name", default="shell")
+    p.add_argument("--sizes", type=int, nargs="+",
+                   default=[1250, 2500, 5000, 10000, 20000, 40000])
+    p.add_argument("--hours", type=float, default=24.0, help="screening window")
+    p.add_argument("--conjunction", type=int, help="conjunction id for breakup / maneuver")
+    p.set_defaults(func=_cmd_analyze)
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
