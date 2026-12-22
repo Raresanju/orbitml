@@ -109,12 +109,15 @@ export default function Findings() {
 
         <Question n={4} q="Does risk grow faster than the number of satellites?"
           answer={sw && (
-            <>Close approaches with the existing catalog grow as N<sup>{fmtNum(sw.fits['new_vs_catalog.encounters_5km']?.exponent, 2)}</sup>
-              {sw.fits['within_constellation.encounters_5km']
-                ? <>, and approaches between the new satellites themselves as N<sup>{fmtNum(sw.fits['within_constellation.encounters_5km']?.exponent, 2)}</sup></>
-                : <>; a well-phased single shell has almost no internal approaches</>}
-              . Each satellite adds a roughly fixed amount of risk to everyone else; it is pairs inside crowded shells, and the debris
-              that collisions create, that make risk compound.</>
+            <>Against the existing catalog, no: close approaches grow as N<sup>{fmtNum(sw.fits['new_vs_catalog.encounters_5km']?.exponent, 2)}</sup>{' '}
+              and expected collisions as N<sup>{fmtNum(sw.fits['new_vs_catalog.expected_collisions']?.exponent, 2)}</sup>, so{' '}
+              <b>each satellite adds a fixed share of risk</b>, about{' '}
+              {fmtNum(sw.points[sw.points.length - 1].new_vs_catalog.expected_collisions * 365 / (sw.points[sw.points.length - 1].n / 1000), 1)} unmitigated expected collisions per year
+              per 1,000 satellites. Inside a constellation, size is not what matters:{' '}
+              {sw.points.filter((p) => p.within_constellation.encounters_5km === 0).length} of {sw.points.length} designs have no internal
+              passes under 5 km at all, while the others have up to{' '}
+              {fmtInt(Math.round(Math.max(...sw.points.map((p) => p.within_constellation.encounters_5km)) / 1000))}k a day. The choice of planes
+              and phasing decides it. Risk compounds through debris (Q5), not through satellite count alone.</>
           )}
           link={{ to: '/scenarios', label: 'See the size sweep' }} cmd="orbitml analyze sweep --hours 12">
           {sw && (
