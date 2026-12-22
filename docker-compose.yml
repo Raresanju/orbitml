@@ -1,0 +1,16 @@
+# docker compose up --build   ->  http://localhost:8000
+services:
+  web:
+    build: .
+    ports: ["8000:8000"]
+    volumes: ["./data:/data"]
+    restart: unless-stopped
+
+  # Re-screens every 6 hours. The catalog cache keeps CelesTrak downloads to at most one
+  # per 2 hours, as CelesTrak asks. Each run also stores new element sets, which is the
+  # history `orbitml calibrate` learns the TLE error model from.
+  screener:
+    build: .
+    volumes: ["./data:/data"]
+    command: ["sh", "-c", "while true; do orbitml screen --hours 72 && orbitml prune --keep-runs 28; sleep 21600; done"]
+    restart: unless-stopped

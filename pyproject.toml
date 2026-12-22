@@ -4,7 +4,6 @@ version = "0.2.0"
 description = "Satellite conjunction screening, collision probability and ML risk forecasting"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT" }
 dependencies = [
     "numpy>=2.1",
     "scipy>=1.14",

@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Annotated, Literal
 
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -236,7 +239,6 @@ def get_conjunction(conj_id: int, request: Request, session: DB,
 
     return ConjunctionDetail(
         **ConjunctionOut.model_validate(conj).model_dump(),
-        primary_state=conj.primary_state,
         secondary_state=conj.secondary_state,
         event_n_assessments=event.n_assessments if event else 1,
         history=[ConjunctionOut.model_validate(h) for h in history],
@@ -320,3 +322,20 @@ def forecast(body: ForecastRequest, request: Request):
     if not service.ready:
         raise HTTPException(503, "No trained model available")
     return service.forecast_cdms([c.model_dump() for c in body.cdms])
+
+
+# ----------------------------------------------------------------------------- web UI
+
+_STATIC = Path(os.getenv("ORBITML_STATIC_DIR", "")).resolve() if os.getenv("ORBITML_STATIC_DIR") else None
+
+if _STATIC and (_STATIC / "index.html").is_file():
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def web_ui(path: str):
+        """Serve the built frontend; unknown paths fall back to index.html (client-side routes)."""
+        if path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        candidate = (_STATIC / path).resolve()
+        if candidate.is_file() and candidate.is_relative_to(_STATIC):
+            return FileResponse(candidate)
+        return FileResponse(_STATIC / "index.html")

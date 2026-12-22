@@ -88,6 +88,7 @@ class ConjunctionOut(ORM):
     sigma_minor_km: float
     ellipse_angle_rad: float
     risk_tier: str
+    primary_state: list[float]  # TEME position (km) and velocity (km/s) at TCA
 
 
 class ConjunctionList(BaseModel):
@@ -105,7 +106,6 @@ class Forecast(BaseModel):
 
 
 class ConjunctionDetail(ConjunctionOut):
-    primary_state: list[float]
     secondary_state: list[float]
     event_n_assessments: int
     history: list[ConjunctionOut]
