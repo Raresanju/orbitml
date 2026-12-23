@@ -77,7 +77,7 @@ flowchart LR
 | ML | scikit-learn (HistGradientBoosting, Platt calibration), PyTorch GRU (optional) |
 | API | FastAPI, Pydantic v2, background screening runs in a worker thread |
 | Frontend | React 19, TypeScript, Vite, three.js with custom GLSL shaders and bloom, satellite.js SGP4 in a Web Worker, hand-written SVG charts |
-| Ops | uv, ruff, pytest, GitHub Actions, multi-stage Docker, docker-compose with a 6-hourly screener |
+| Ops | uv, ruff, pytest, GitHub Actions |
 
 ## How the physics works
 
@@ -197,7 +197,7 @@ uv run orbitml analyze maneuver --conjunction ID                                
 
 Other commands: `orbitml prune --keep-runs N`, `orbitml calibrate`, which needs a few days of ingests to build element-set history, and `orbitml cac prepare|train`.
 
-**Docker:** `docker compose up --build` builds the frontend into the API image and serves both on port 8000. It also starts a screener that ingests and runs a 72 h screen every 6 hours. Data lives in a named volume.
+**Single server:** after `cd frontend && npm run build`, run `ORBITML_STATIC_DIR=frontend/dist uv run orbitml serve` to serve the API and the built dashboard together on port 8000.
 
 Configuration is done with environment variables: `ORBITML_DATA_DIR`, `ORBITML_DATABASE_URL`, `ORBITML_CORS_ORIGINS`, `ORBITML_STATIC_DIR`.
 
@@ -256,6 +256,10 @@ frontend/        React + three.js dashboard
   src/live/      3-D scene engine, GLSL shaders, SGP4 worker, ISS model
 tests/           physics, screening, Pc, ML and API tests with a recorded catalog fixture
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
 
 ## Credits
 
