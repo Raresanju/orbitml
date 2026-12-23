@@ -343,6 +343,56 @@ export interface DensityResult {
   peak_objects: number;
 }
 
+
+// ---------------------------------------------------------------- live view
+
+/** OMM mean elements, one array per field (CCSDS units: rev/day, degrees). */
+export interface ElementColumns {
+  EPOCH: string[];
+  MEAN_MOTION: number[];
+  ECCENTRICITY: number[];
+  INCLINATION: number[];
+  RA_OF_ASC_NODE: number[];
+  ARG_OF_PERICENTER: number[];
+  MEAN_ANOMALY: number[];
+  BSTAR: number[];
+}
+
+export interface LiveCatalog {
+  snapshot_id: number;
+  count: number;
+  norad_id: number[];
+  name: string[];
+  intl_designator: string[];
+  type_code: number[];
+  elements: ElementColumns;
+}
+
+interface LiveAnalysisBase {
+  analysis_id: number;
+  title: string;
+  summary: Record<string, number | string | null> | null;
+  count: number;
+  elements: ElementColumns;
+}
+
+export interface LiveBreakup extends LiveAnalysisBase {
+  kind: 'breakup';
+  when: string;
+  collision_teme_km: [number, number, number];
+  impact_speed_kms: number;
+  parents: { norad_id: number; name: string; object_type: string }[];
+  lc_m: number[];
+}
+
+export interface LiveShell extends LiveAnalysisBase {
+  kind: 'constellation';
+  epoch: string;
+  shells: { name: string; n_sats: number; altitude_km: number; inclination_deg: number; planes: number }[];
+}
+
+export type LiveAnalysis = LiveBreakup | LiveShell;
+
 export const api = {
   stats: () => request<Stats>('/api/stats'),
   runs: (limit = 20) => request<Run[]>(`/api/runs${qs({ limit })}`),
@@ -365,4 +415,6 @@ export const api = {
     request<Analysis<R>>(`/api/analyses/latest/${kind}${qs({ conjunction_id })}`),
   startAnalysis: (kind: AnalysisKind, body: unknown = {}) =>
     request<Analysis>(`/api/analyses/${kind}`, { method: 'POST', body: JSON.stringify(body) }),
+  liveCatalog: () => request<LiveCatalog>('/api/live/catalog'),
+  liveAnalysis: (id: number) => request<LiveAnalysis>(`/api/live/analyses/${id}`),
 };

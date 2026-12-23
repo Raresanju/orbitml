@@ -15,7 +15,7 @@ import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -49,6 +49,7 @@ from orbitml.db import (
     SpaceObject,
     session_factory,
 )
+from orbitml.live import PayloadCache, breakup_payload, catalog_payload, shell_payload
 from orbitml.pipeline import create_run, execute_run, latest_successful_run, load_catalog_from_db
 from orbitml.propagation import jd_from_offsets, propagate, teme_to_geodetic
 from orbitml.screening import ScreeningConfig
@@ -65,6 +66,10 @@ class CatalogCache:
         self._lock = threading.Lock()
         self._snapshot_id: int | None = None
         self._catalog: Catalog | None = None
+
+    @property
+    def snapshot_id(self) -> int | None:
+        return self._snapshot_id
 
     def get(self, session: Session) -> Catalog:
         latest = session.scalar(select(func.max(CatalogSnapshot.id)))
@@ -83,6 +88,7 @@ async def lifespan(app: FastAPI):
     app.state.settings = settings
     app.state.sessions = session_factory(settings.resolved_database_url)
     app.state.catalog = CatalogCache()
+    app.state.live = PayloadCache()
     app.state.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="screening")
     from orbitml.ml.service import ForecastService
 
@@ -311,6 +317,46 @@ def positions(request: Request, session: DB, at: datetime | None = None):
         type_codes=f["object_type"].map(TYPE_CODES).fillna(3).astype(int).tolist(),
         xyz_km=r[sel, 0].round(1).ravel().tolist(),
     )
+
+
+# ----------------------------------------------------------------------------- live view
+
+LIVE_KINDS = ("breakup", "constellation")
+
+
+@app.get("/api/live/catalog")
+def live_catalog(request: Request, session: DB):
+    """Mean elements of every catalogued object, for in-browser SGP4 propagation."""
+    catalog: Catalog = request.app.state.catalog.get(session)
+    snap = request.app.state.catalog.snapshot_id
+    body = request.app.state.live.get(
+        ("catalog", snap), lambda: catalog_payload(catalog) | {"snapshot_id": snap})
+    return Response(body, media_type="application/json")
+
+
+@app.get("/api/live/analyses/{analysis_id}")
+def live_analysis(analysis_id: int, request: Request, session: DB):
+    """Element sets of a breakup's fragment cloud or a scenario's constellation shells."""
+    row = session.get(Analysis, analysis_id)
+    if row is None or row.status != "succeeded":
+        raise HTTPException(404, "No finished analysis with that id")
+    if row.kind not in LIVE_KINDS:
+        raise HTTPException(400, f"Only {' and '.join(LIVE_KINDS)} analyses can be shown live")
+    catalog: Catalog = request.app.state.catalog.get(session)
+    snap = request.app.state.catalog.snapshot_id
+    result, kind, title, summary = row.result, row.kind, row.title, row.summary
+
+    def build() -> dict:
+        payload = (breakup_payload(catalog, result) if kind == "breakup"
+                   else shell_payload(result))
+        return payload | {"analysis_id": analysis_id, "kind": kind, "title": title,
+                          "summary": summary}
+
+    try:
+        body = request.app.state.live.get((kind, analysis_id, snap), build)
+    except KeyError as exc:
+        raise HTTPException(409, "The analysis's objects are not in the current catalog") from exc
+    return Response(body, media_type="application/json")
 
 
 # ----------------------------------------------------------------------------- ML

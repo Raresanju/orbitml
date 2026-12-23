@@ -155,10 +155,25 @@ class BreakupSpec:
     seed: int = 7
 
 
-def run_breakup(catalog: Catalog, spec: BreakupSpec, cfg: ScreeningConfig,
-                cov_model: CovarianceModel, baseline_per_day: dict | None = None,
-                progress: Callable[[float], None] | None = None) -> dict:
-    t0 = time.perf_counter()
+@dataclass
+class Cloud:
+    """The fragments of one collision, fitted to SGP4 element sets at the collision time."""
+
+    spec: BreakupSpec
+    parent_index: tuple[int, int]
+    types: tuple[str, str]
+    masses: tuple[float, float]
+    states: list[tuple[np.ndarray, np.ndarray]]
+    impact_speed_kms: float
+    fragments: Fragments
+    objects: list[SyntheticObject]
+    kept_lc: list[float]
+    fit_err_km: list[float]
+    dropped: dict[str, int]
+
+
+def fragment_cloud(catalog: Catalog, spec: BreakupSpec) -> Cloud:
+    """Generate the fragment cloud of ``spec``; deterministic for a given seed."""
     rng = np.random.default_rng(spec.seed)
     ia, ib = catalog.index_of(spec.norad_a), catalog.index_of(spec.norad_b)
     f = catalog.frame
@@ -186,6 +201,19 @@ def run_breakup(catalog: Catalog, spec: BreakupSpec, cfg: ScreeningConfig,
         kept_lc.append(frag.lc_m[k])
         objects.append(SyntheticObject(norad, f"FRAG-{k:04d}", "DEB", sat, spec.when,
                                        float(np.clip(frag.lc_m[k] / 2, 0.05, 5.0)), "fragment"))
+    return Cloud(spec, (ia, ib), types, masses, states, impact, frag, objects, kept_lc, fit_err,
+                 dropped)
+
+
+def run_breakup(catalog: Catalog, spec: BreakupSpec, cfg: ScreeningConfig,
+                cov_model: CovarianceModel, baseline_per_day: dict | None = None,
+                progress: Callable[[float], None] | None = None) -> dict:
+    t0 = time.perf_counter()
+    c = fragment_cloud(catalog, spec)
+    (ia, ib), types, masses, states = c.parent_index, c.types, c.masses, c.states
+    impact, frag, objects, dropped = c.impact_speed_kms, c.fragments, c.objects, c.dropped
+    fit_err, kept_lc = c.fit_err_km, c.kept_lc
+    f = catalog.frame
     if progress:
         progress(0.05)
 

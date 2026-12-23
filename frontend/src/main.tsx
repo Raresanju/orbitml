@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router';
 import About from './pages/About';
@@ -6,6 +6,8 @@ import Breakup from './pages/Breakup';
 import ConjunctionDetail from './pages/ConjunctionDetail';
 import Conjunctions from './pages/Conjunctions';
 import Findings from './pages/Findings';
+
+const Live = lazy(() => import('./pages/Live'));
 import Model from './pages/Model';
 import Overview from './pages/Overview';
 import Scenarios from './pages/Scenarios';
@@ -30,7 +32,8 @@ function App() {
             <span className="brand-sub">conjunction risk</span>
           </NavLink>
           <nav className="nav" aria-label="Main">
-            <NavLink to="/" end>Overview</NavLink>
+            <NavLink to="/" end>Live</NavLink>
+            <NavLink to="/overview">Overview</NavLink>
             <NavLink to="/findings">Findings</NavLink>
             <NavLink to="/conjunctions">Conjunctions</NavLink>
             <NavLink to="/scenarios">Scenarios</NavLink>
@@ -44,7 +47,15 @@ function App() {
         </header>
         <main className="main">
           <Routes>
-            <Route path="/" element={<Overview />} />
+            <Route
+              path="/"
+              element={
+                <Suspense fallback={<div className="live-loading">Loading the 3-D view…</div>}>
+                  <Live />
+                </Suspense>
+              }
+            />
+            <Route path="/overview" element={<Overview />} />
             <Route path="/conjunctions" element={<Conjunctions />} />
             <Route path="/conjunctions/:id" element={<ConjunctionDetail />} />
             <Route path="/findings" element={<Findings />} />

@@ -111,6 +111,12 @@ def test_analyses_maneuver_breakup_and_density(client):
     assert body["result"]["fragments_in_orbit"] > 0
     assert body["summary"]["fragments"] == body["result"]["fragments_in_orbit"]
 
+    # The live view rebuilds the same cloud from the stored seed.
+    live = client.get(f"/api/live/analyses/{body['id']}").json()
+    assert live["kind"] == "breakup" and live["count"] == body["result"]["fragments_in_orbit"]
+    assert len(live["elements"]["MEAN_MOTION"]) == live["count"] == len(live["lc_m"])
+    assert client.get(f"/api/live/analyses/{m.json()['id']}").status_code == 400
+
     d = _wait(client, client.post("/api/analyses/density").json()["id"])
     assert d["status"] == "succeeded" and d["result"]["peak_band_km"]
     latest = client.get("/api/analyses/latest/maneuver", params={"conjunction_id": top["id"]})
@@ -118,3 +124,29 @@ def test_analyses_maneuver_breakup_and_density(client):
     assert client.get("/api/analyses", params={"kind": "breakup"}).json()[0]["kind"] == "breakup"
     assert client.post("/api/analyses/maneuver", json={"conjunction_id": 999999}).status_code == 404
     assert client.post("/api/analyses/breakup", json={}).status_code == 422
+
+
+def test_live_catalog_elements_reproduce_backend_sgp4(client):
+    """Elements sent to the browser must give the backend's own positions."""
+    from datetime import datetime
+
+    from sgp4 import omm
+    from sgp4.api import Satrec, jday
+
+    body = client.get("/api/live/catalog").json()
+    assert body["count"] == len(body["norad_id"]) == len(body["elements"]["EPOCH"])
+    k = 0
+    fields = {key: str(col[k]) for key, col in body["elements"].items()}
+    fields |= {"OBJECT_NAME": body["name"][k], "OBJECT_ID": "X", "NORAD_CAT_ID": "1",
+               "ELEMENT_SET_NO": "999", "REV_AT_EPOCH": "0", "EPHEMERIS_TYPE": "0",
+               "CLASSIFICATION_TYPE": "U", "MEAN_MOTION_DOT": "0", "MEAN_MOTION_DDOT": "0"}
+    sat = Satrec()
+    omm.initialize(sat, fields)
+    pos = client.get("/api/positions").json()
+    i = pos["norad_ids"].index(body["norad_id"][k])
+    t = datetime.fromisoformat(pos["time"])
+    jd, fr = jday(t.year, t.month, t.day, t.hour, t.minute, t.second + t.microsecond / 1e6)
+    err, r, _ = sat.sgp4(jd, fr)
+    assert err == 0
+    assert max(abs(a - b) for a, b in zip(r, pos["xyz_km"][3 * i:3 * i + 3], strict=True)) < 0.2
+    assert client.get("/api/live/analyses/999999").status_code == 404

@@ -1,6 +1,8 @@
 # orbitml — satellite conjunction screening and collision risk
 
-orbitml checks every pair of tracked objects in a ~20,000-object public catalog for close approaches over the next 72 hours. It computes a collision probability for each close approach, tracks events across runs, and shows the results in a web dashboard with a 3-D globe, encounter-plane plots and Pc history.
+orbitml checks every pair of tracked objects in a ~20,000-object public catalog for close approaches over the next 72 hours. It computes a collision probability for each close approach, tracks events across runs, and shows the results in a web dashboard. The dashboard has a live 3-D view of every object, encounter-plane plots and Pc history.
+
+![The live view: every tracked object propagated in the browser, the ISS with its orbit and visibility footprint, and the next close approaches](docs/images/live.jpg)
 
 On top of that screening engine it runs three kinds of what-if analysis. **Congestion scenarios** add a hypothetical mega-constellation and measure the extra risk. **Breakup simulations** use the NASA Standard Breakup Model to ask what happens if a conjunction actually collides. The **avoidance-manoeuvre planner** finds the smallest burn that makes an event safe, then checks the new orbit against the catalog. A separate machine-learning study uses the ESA Collision Avoidance Challenge data to ask whether a model can forecast a conjunction's final risk better than the latest estimate.
 
@@ -11,6 +13,7 @@ On top of that screening engine it runs three kinds of what-if analysis. **Conge
 ## Contents
 
 - [What it does](#what-it-does)
+- [Live 3-D view](#live-3-d-view)
 - [Architecture](#architecture)
 - [How the physics works](#how-the-physics-works)
 - [Validation](#validation)
@@ -28,7 +31,27 @@ On top of that screening engine it runs three kinds of what-if analysis. **Conge
 3. **Assesses each encounter.** It builds a time-dependent covariance for each object, projects both into the encounter plane, and integrates the 2-D Foster probability of collision (Pc). It also computes the Alfano maximum Pc, flags dilution, and gives the miss components in the radial, in-track and cross-track (RTN) frame.
 4. **Tracks events** across runs. An event is the same pair with a TCA within 10 minutes. This builds a Pc history per event, which is the data an operator would look at.
 5. **Answers what-if questions.** Constellation scenarios and size sweeps, breakup simulation, avoidance-manoeuvre planning and spatial density. These run as background analyses whose results are stored in the database.
-6. **Serves** it all through a FastAPI backend and a React + three.js dashboard.
+6. **Serves** it all through a FastAPI backend and a React + three.js dashboard, which opens on a live 3-D view of the whole catalog.
+
+## Live 3-D view
+
+The dashboard opens on the sky as it is right now. Every catalogued object moves in real time, and the ISS and Tiangong are labelled. You can also replay or fast-forward any moment of the screening window, or play back the simulations.
+
+| | |
+|---|---|
+| ![Riding along with the ISS](docs/images/live-iss.jpg) | ![A conjunction replayed: the two orbits and the live separation](docs/images/live-conjunction.jpg) |
+| **Ride along with the ISS.** A model of the station is flown in its real attitude, local vertical/local horizontal, and its arrays turn to face the Sun. The model is shown 60× actual size. The panel shows live altitude, speed, position and sunlight, and lists the station's own close approaches. | **Replay a conjunction.** Pick any screened close approach and the clock jumps to 90 s before TCA. A line joins the two objects and shows their separation closing at, here, 15.4 km/s. |
+| ![A breakup's debris cloud 39 minutes after impact](docs/images/live-breakup.jpg) | ![A hypothetical 20,000-satellite shell at 550 km](docs/images/live-constellation.jpg) |
+| **Play back a breakup.** The two objects converge, there is a flash, and their catalog entries disappear. Then the 711 NASA-model fragments stream apart along the orbit, glowing hot at first and cooling to orange. | **See a scenario.** A what-if mega-constellation (green) is shown against everything already in orbit, with its risk numbers alongside. |
+
+How it works:
+
+- **Same SGP4 as the backend.** The API sends mean elements exported from the backend's own SGP4 models (`/api/live/catalog`). The browser propagates them with [satellite.js](https://github.com/shashwatak/satellite-js), the same WGS-72 SGP4. For all 19,634 objects, the browser's positions match the backend's to within the API's 0.1 km rounding (largest difference 88 m), and a test guards the export. Breakup fragments and constellation shells are rebuilt from the stored analysis (same random seed), so the replay shows exactly the objects that were screened.
+- **Smooth at any speed.** A Web Worker propagates all ~20k objects (40k with a scenario loaded) as fast as it can. Each frame, the GPU extrapolates the latest states to the frame time with `p + v·dt + ½·a·dt²`, using two-body gravity, so motion is smooth from 1× to 1800×.
+- **Physically lit.** The NASA Blue Marble and Black Marble textures are shaded by the true Sun direction at the simulated time, with a soft terminator, city lights on the night side, ocean glint and atmospheric scattering that turns red at dusk. Objects in Earth's shadow, using a cylindrical shadow model, are drawn dim. Earth turns by GMST under an inertial (TEME) frame, so orbits stay fixed ellipses.
+- **Links you can share.** `/?follow=iss`, `/?object=25544`, `/?conjunction=963`, `/?sim=6&t=2026-12-21T14:38:00Z&speed=60`.
+
+Controls: drag to orbit, scroll to zoom, click any dot to select it. Keys: <kbd>Space</kbd> play/pause, <kbd>L</kbd> back to live, <kbd>F</kbd> follow the selection, <kbd>Esc</kbd> release, <kbd>/</kbd> search, <kbd>,</kbd> <kbd>.</kbd> speed.
 
 ## Architecture
 
@@ -53,7 +76,7 @@ flowchart LR
 | Storage | SQLAlchemy 2.0 on SQLite (WAL); Postgres works through `ORBITML_DATABASE_URL` |
 | ML | scikit-learn (HistGradientBoosting, Platt calibration), PyTorch GRU (optional) |
 | API | FastAPI, Pydantic v2, background screening runs in a worker thread |
-| Frontend | React 19, TypeScript, Vite, three.js / react-three-fiber, hand-written SVG charts |
+| Frontend | React 19, TypeScript, Vite, three.js with custom GLSL shaders and bloom, satellite.js SGP4 in a Web Worker, hand-written SVG charts |
 | Ops | uv, ruff, pytest, GitHub Actions, multi-stage Docker, docker-compose with a 6-hourly screener |
 
 ## How the physics works
@@ -160,6 +183,8 @@ uv run orbitml serve                  # API on http://127.0.0.1:8000
 cd frontend && npm install && npm run dev   # dashboard on http://localhost:5173
 ```
 
+If port 8000 is taken, run `orbitml serve --port 8001` and start the dashboard with `ORBITML_API=http://127.0.0.1:8001 npm run dev`.
+
 What-if analyses:
 
 ```bash
@@ -177,7 +202,7 @@ Other commands: `orbitml prune --keep-runs N`, `orbitml calibrate`, which needs 
 Configuration is done with environment variables: `ORBITML_DATA_DIR`, `ORBITML_DATABASE_URL`, `ORBITML_CORS_ORIGINS`, `ORBITML_STATIC_DIR`.
 
 ```bash
-uv run pytest        # 52 tests, ~4 s, offline
+uv run pytest        # 53 tests, ~4 s, offline
 uv run ruff check .
 ```
 
@@ -198,6 +223,8 @@ Interactive docs are served at `/docs` (OpenAPI).
 | GET | `/api/risk-summary` | today's catalog-vs-catalog risk per day, with a breakdown by object type and by same-constellation pairs |
 | POST | `/api/analyses/{constellation,sweep,breakup,maneuver,density}` | queue a what-if analysis (202; 409 if three are already pending) |
 | GET | `/api/analyses`, `/api/analyses/{id}`, `/api/analyses/latest/{kind}` | list, poll and fetch analysis results |
+| GET | `/api/live/catalog` | mean elements of every object, for in-browser SGP4 (about 0.8 MB gzipped) |
+| GET | `/api/live/analyses/{id}` | element sets of a breakup's fragment cloud or a scenario's constellation shell |
 
 ## Limitations
 
@@ -222,8 +249,14 @@ orbitml/
   analysis/      constellation scenarios and sweeps, NASA breakup model, CW manoeuvre
                  planner with re-screening, spatial density, shared risk summaries
   ml/            ESA CAC dataset, features, metric, gate + EM, GRU, live service
+  live.py        element export for the live view; rebuilds fragment clouds and shells
   api/           FastAPI app and schemas
   cli.py         `orbitml` command
 frontend/        React + three.js dashboard
+  src/live/      3-D scene engine, GLSL shaders, SGP4 worker, ISS model
 tests/           physics, screening, Pc, ML and API tests with a recorded catalog fixture
 ```
+
+## Credits
+
+Earth imagery: NASA Blue Marble and Earth at Night (public domain), by way of the example assets of [three-globe](https://github.com/vasturiano/three-globe) (MIT). See `frontend/public/textures/CREDITS.md`. Orbit data: [CelesTrak](https://celestrak.org).
